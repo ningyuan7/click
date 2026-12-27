@@ -1142,6 +1142,63 @@ def test_missing_envvar_sequence(runner, envvar, expected):
     assert f"Error: Missing option {expected}." in result.output
 
 
+def test_show_envvar_auto_prefix_error_hint(runner):
+    @click.command()
+    @click.option("--port", type=int, required=True, show_envvar=True)
+    def cmd(port):
+        pass
+
+    result = runner.invoke(cmd, auto_envvar_prefix="MYAPP")
+    assert result.exit_code == 2
+    assert "Error: Missing option '--port' (env var: 'MYAPP_PORT')." in result.output
+
+    result = runner.invoke(cmd, ["--port", "abc"], auto_envvar_prefix="MYAPP")
+    assert result.exit_code == 2
+    assert (
+        "Error: Invalid value for '--port' (env var: 'MYAPP_PORT'):" in result.output
+    )
+
+    # Explicit envvar takes precedence over auto_envvar_prefix.
+    explicit_opt = click.Option(
+        ["--port"], envvar="CUSTOM_PORT", show_envvar=True, required=True
+    )
+    result = runner.invoke(
+        click.Command("cli", params=[explicit_opt]), auto_envvar_prefix="MYAPP"
+    )
+    assert result.exit_code == 2
+    assert "Error: Missing option '--port' (env var: 'CUSTOM_PORT')." in result.output
+
+    # allow_from_autoenv=False suppresses the derived envvar in error hints.
+    no_auto_opt = click.Option(
+        ["--port"], show_envvar=True, required=True, allow_from_autoenv=False
+    )
+    result = runner.invoke(
+        click.Command("cli", params=[no_auto_opt]), auto_envvar_prefix="MYAPP"
+    )
+    assert result.exit_code == 2
+    assert "Error: Missing option '--port'." in result.output
+
+    # Subcommand inherits auto_envvar_prefix with command name segment.
+    @click.group()
+    def cli():
+        pass
+
+    @cli.command()
+    @click.option("--baz", required=True, show_envvar=True)
+    def foo_bar(baz):
+        pass
+
+    result = runner.invoke(cli, ["foo-bar"], auto_envvar_prefix="TEST")
+    assert result.exit_code == 2
+    assert (
+        "Error: Missing option '--baz' (env var: 'TEST_FOO_BAR_BAZ')." in result.output
+    )
+
+    # Passing ctx=None still works without error.
+    opt = click.Option(["--port"], show_envvar=True, required=True)
+    assert opt.get_error_hint(None) == "'--port'"
+
+
 def test_case_insensitive_choice(runner):
     @click.command()
     @click.option("--foo", type=click.Choice(["Orange", "Apple"], case_sensitive=False))
