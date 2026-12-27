@@ -378,6 +378,119 @@ def test_full_source_powershell(runner):
 
 
 @pytest.mark.parametrize(
+    ("prog_name", "expected"),
+    [
+        ("mycli", "'mycli'"),
+        ("my cli", "'my cli'"),
+        (r"C:\Program Files\my cli.exe", r"'C:\Program Files\my cli.exe'"),
+        ("it's cli", "'it''s cli'"),
+    ],
+)
+def test_powershell_source_quotes_prog_name(prog_name, expected):
+    pc = click.shell_completion.PowerShellComplete(
+        cli=Command("cli"), ctx_args={}, prog_name=prog_name, complete_var="_X"
+    )
+    script = pc.source()
+    assert f"-CommandName {expected}" in script
+    assert f"& {expected}" in script
+
+
+@pytest.mark.parametrize(
+    ("comp_words", "comp_cword", "expected_args", "expected_incomplete"),
+    [
+        (r"mycli sub C:\Users\ann\doc", "2", ["sub"], r"C:\Users\ann\doc"),
+        (r"mycli sub C:\Temp\\", "2", ["sub"], r"C:\Temp\\"),
+        (
+            r"mycli sub 'C:\Program Files\my dir'",
+            "2",
+            ["sub"],
+            r"C:\Program Files\my dir",
+        ),
+        (
+            r'mycli sub "C:\Program Files\my dir"',
+            "2",
+            ["sub"],
+            r"C:\Program Files\my dir",
+        ),
+        (
+            r"mycli 'C:\Program Files\app",
+            "1",
+            [],
+            r"C:\Program Files\app",
+        ),
+        (
+            "mycli 'it''s here' next",
+            "2",
+            ["it's here"],
+            "next",
+        ),
+        (
+            "mycli 'a`b' foo` bar",
+            "2",
+            ["a`b"],
+            "foo bar",
+        ),
+        (
+            'mycli "hello `"world`"" tail`',
+            "2",
+            ['hello "world"'],
+            "tail",
+        ),
+        (
+            "mycli '' \"\"",
+            "2",
+            [""],
+            "",
+        ),
+        (
+            r'mycli --path="C:\My Dir\file"',
+            "1",
+            [],
+            r"--path=C:\My Dir\file",
+        ),
+    ],
+)
+def test_powershell_get_completion_args(
+    monkeypatch, comp_words, comp_cword, expected_args, expected_incomplete
+):
+    monkeypatch.setenv("COMP_WORDS", comp_words)
+    monkeypatch.setenv("COMP_CWORD", comp_cword)
+    pc = click.shell_completion.PowerShellComplete(
+        cli=Command("mycli"), ctx_args={}, prog_name="mycli", complete_var="_X"
+    )
+    assert pc.get_completion_args() == (expected_args, expected_incomplete)
+
+
+def test_powershell_complete_preserves_windows_path_backslashes(runner):
+    seen = []
+
+    def complete_path(ctx, param, incomplete):
+        seen.append(incomplete)
+        return [incomplete]
+
+    cli = Group(
+        "mycli",
+        commands=[
+            Command(
+                "sub",
+                params=[Argument(["target"], shell_complete=complete_path)],
+            )
+        ],
+    )
+    result = runner.invoke(
+        cli,
+        env={
+            "COMP_WORDS": r"mycli sub C:\Users\ann\doc",
+            "COMP_CWORD": "2",
+            "_MYCLI_COMPLETE": "powershell_complete",
+        },
+        prog_name="mycli",
+    )
+    assert seen == [r"C:\Users\ann\doc"]
+    assert result.output == "plain\nC:\\Users\\ann\\doc\n_\n"
+
+
+@pytest.mark.parametrize(
     ("shell", "env", "expect"),
     [
         ("bash", {"COMP_WORDS": "", "COMP_CWORD": "0"}, "plain,a\nplain,b\n"),

@@ -208,8 +208,8 @@ complete --no-files --command %(prog_name)s --arguments \
 # Compatible with Windows PowerShell 5.1+ and PowerShell (pwsh) 7+.
 # Uses Register-ArgumentCompleter -Native, which receives the command AST
 # as parsed by PowerShell. The command text is forwarded verbatim through
-# COMP_WORDS so the Python side can reuse the same shlex-based splitting
-# used by the bash/zsh completers.
+# COMP_WORDS so the Python side can split it using PowerShell quoting and
+# escaping rules (preserving backslashes in Windows paths).
 _SOURCE_POWERSHELL = """\
 Register-ArgumentCompleter -Native -CommandName %(prog_name)s -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
@@ -522,8 +522,13 @@ class PowerShellComplete(ShellComplete):
     name: t.ClassVar[str] = "powershell"
     source_template: t.ClassVar[str] = _SOURCE_POWERSHELL
 
+    def source_vars(self) -> _SourceVarsDict:
+        rv = super().source_vars()
+        rv["prog_name"] = _quote_powershell(self.prog_name)
+        return rv
+
     def get_completion_args(self) -> tuple[list[str], str]:
-        cwords = split_arg_string(os.environ["COMP_WORDS"])
+        cwords = _split_powershell_arg_string(os.environ["COMP_WORDS"])
         cword = int(os.environ["COMP_CWORD"])
         args = cwords[1:cword]
 
@@ -630,6 +635,93 @@ def split_arg_string(string: str) -> list[str]:
         # the partial token as-is. The quote or escape character is in
         # lex.state, not lex.token.
         out.append(lex.token)
+
+    return out
+
+
+def _quote_powershell(value: str) -> str:
+    """Single-quote a literal string for PowerShell."""
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _split_powershell_arg_string(string: str) -> list[str]:
+    """Split a PowerShell argument string without failing on incomplete
+    quotes or escape sequences.
+
+    Unlike :func:`split_arg_string`, backslashes are literal characters
+    (Windows path separators), backticks escape the next character
+    outside single quotes, and doubled quotes (``''`` / ``""``) represent
+    literal quotes inside matching quoted strings.
+    """
+    out: list[str] = []
+    token: list[str] = []
+    in_token = False
+    quote: str | None = None
+    i = 0
+    length = len(string)
+
+    while i < length:
+        ch = string[i]
+
+        if quote == "'":
+            if ch == "'":
+                if i + 1 < length and string[i + 1] == "'":
+                    token.append("'")
+                    i += 2
+                    continue
+                quote = None
+            else:
+                token.append(ch)
+            i += 1
+            continue
+
+        if quote == '"':
+            if ch == "`":
+                if i + 1 < length:
+                    token.append(string[i + 1])
+                    i += 2
+                    continue
+                # Trailing backtick at end-of-string: ignore incomplete escape.
+                i += 1
+                continue
+            if ch == '"':
+                if i + 1 < length and string[i + 1] == '"':
+                    token.append('"')
+                    i += 2
+                    continue
+                quote = None
+            else:
+                token.append(ch)
+            i += 1
+            continue
+
+        if ch.isspace():
+            if in_token:
+                out.append("".join(token))
+                token = []
+                in_token = False
+            i += 1
+            continue
+
+        in_token = True
+        if ch == "`":
+            if i + 1 < length:
+                token.append(string[i + 1])
+                i += 2
+                continue
+            # Trailing backtick at end-of-string: ignore incomplete escape.
+            i += 1
+            continue
+        if ch in {"'", '"'}:
+            quote = ch
+            i += 1
+            continue
+
+        token.append(ch)
+        i += 1
+
+    if in_token:
+        out.append("".join(token))
 
     return out
 

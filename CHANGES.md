@@ -84,6 +84,9 @@ Unreleased
   keyword arguments like `color`. {issue}`2110` {pr}`3896`
 - Help pages no longer break a line within a hyphenated word, like an option
   name, or within a long word. {issue}`3362` {pr}`3902`
+- {class}`PowerShellComplete` splits `COMP_WORDS` using PowerShell quoting and
+  escaping rules so backslashes in Windows paths are preserved, and quotes
+  `prog_name` in the generated completion script. {issue}`3915`
 
 ## Version 8.5.1
 
